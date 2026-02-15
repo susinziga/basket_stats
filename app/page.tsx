@@ -1,65 +1,107 @@
-import Image from "next/image";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { JoinGameForm } from "@/components/dashboard/join-game-form";
+import { SignOutButton } from "@/components/auth/sign-out-button";
+import { prisma } from "@/lib/prisma";
+import { getServerSession } from "@/lib/session";
 
-export default function Home() {
+export default async function DashboardPage() {
+  const session = await getServerSession();
+  if (!session?.user?.id) {
+    redirect("/sign-in");
+  }
+
+  const [teams, games] = await Promise.all([
+    prisma.team.findMany({
+      where: { ownerId: session.user.id },
+      include: {
+        players: {
+          orderBy: { jerseyNumber: "asc" },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.game.findMany({
+      where: {
+        OR: [
+          { ownerId: session.user.id },
+          { collaborators: { some: { userId: session.user.id } } },
+        ],
+      },
+      include: {
+        trackedTeam: { select: { name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    }),
+  ]);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="page stack">
+      <div className="split-row">
+        <div>
+          <h1>Basketball Tracker</h1>
+          <p className="muted">Welcome back, {session.user.username ?? session.user.name}.</p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <SignOutButton />
+      </div>
+
+      <div className="inline-actions">
+        <Link className="btn btn-primary" href="/games/new">
+          Start New Game
+        </Link>
+        <Link className="btn" href="/teams/new">
+          Create Team
+        </Link>
+      </div>
+
+      <div className="grid-main">
+        <div className="stack">
+          <div className="card stack-tight">
+            <h2>Your Teams</h2>
+            {teams.length === 0 ? <p className="muted">No teams yet.</p> : null}
+            <div className="stack-tight">
+              {teams.map((team) => (
+                <div className="card" key={team.id}>
+                  <div className="split-row">
+                    <h3>{team.name}</h3>
+                    <span className="pill">{team.players.length} players</span>
+                  </div>
+                  <p className="muted">
+                    {team.players
+                      .slice(0, 8)
+                      .map((player) => `#${player.jerseyNumber} ${player.name}`)
+                      .join(" | ")}
+                    {team.players.length > 8 ? " ..." : ""}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
-      </main>
-    </div>
+
+        <div className="stack">
+          <JoinGameForm />
+
+          <div className="card stack-tight">
+            <h2>Recent Games</h2>
+            {games.length === 0 ? <p className="muted">No games yet.</p> : null}
+            <div className="stack-tight">
+              {games.map((game) => (
+                <Link className="card" href={`/games/${game.id}/live`} key={game.id}>
+                  <div className="split-row">
+                    <strong>
+                      {game.trackedTeam.name} vs {game.opponentTeamName}
+                    </strong>
+                    <span className="pill">{game.status}</span>
+                  </div>
+                  <p className="muted">Code: {game.shareCode}</p>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
   );
 }

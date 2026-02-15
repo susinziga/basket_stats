@@ -1,0 +1,244 @@
+generator client {
+  provider = "prisma-client-js"
+  engineType = "binary"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum GameStatus {
+  SETUP
+  LIVE
+  FINAL
+}
+
+enum GameSide {
+  TRACKED
+  OPPONENT
+}
+
+enum EventType {
+  SHOT_2_MADE
+  SHOT_2_MISS
+  SHOT_3_MADE
+  SHOT_3_MISS
+  FT_MADE
+  FT_MISS
+  REBOUND_OFF
+  REBOUND_DEF
+  ASSIST
+  STEAL
+  BLOCK
+  TURNOVER
+  FOUL
+  SUBSTITUTION
+}
+
+enum AuditAction {
+  CREATE
+  DELETE
+}
+
+model User {
+  id              String            @id @default(cuid())
+  name            String
+  email           String            @unique
+  emailVerified   Boolean           @default(false)
+  image           String?
+  username        String            @unique @db.VarChar(20)
+  displayUsername String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  accounts            Account[]
+  sessions            Session[]
+  teams               Team[]
+  ownedGames          Game[]             @relation("GameOwner")
+  gameCollaborations  GameCollaborator[]
+  trackedEvents       GameEvent[]        @relation("EventTrackedBy")
+  deletedEvents       GameEvent[]        @relation("EventDeletedBy")
+  eventAudits         GameEventAudit[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@unique([providerId, accountId])
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+model Team {
+  id        String   @id @default(cuid())
+  ownerId   String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner   User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  players TeamPlayer[]
+  games   Game[]
+
+  @@index([ownerId])
+}
+
+model TeamPlayer {
+  id           String   @id @default(cuid())
+  teamId       String
+  name         String
+  jerseyNumber Int
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  team      Team               @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  gameRoster GameRosterPlayer[]
+
+  @@unique([teamId, jerseyNumber])
+  @@index([teamId])
+}
+
+model Game {
+  id                   String     @id @default(cuid())
+  ownerId              String
+  trackedTeamId        String
+  opponentTeamName     String
+  shareCode            String     @unique @db.VarChar(12)
+  status               GameStatus @default(LIVE)
+  currentPeriod        Int        @default(1)
+  periodSecondsRemaining Int      @default(600)
+  clockRunning         Boolean    @default(false)
+  clockLastStartedAt   DateTime?
+  version              Int        @default(1)
+  startedAt            DateTime?
+  finalizedAt          DateTime?
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
+
+  owner         User               @relation("GameOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  trackedTeam   Team               @relation(fields: [trackedTeamId], references: [id], onDelete: Restrict)
+  collaborators GameCollaborator[]
+  rosterPlayers GameRosterPlayer[]
+  events        GameEvent[]
+  eventAudits   GameEventAudit[]
+
+  @@index([ownerId])
+  @@index([trackedTeamId])
+  @@index([status])
+}
+
+model GameCollaborator {
+  id       String   @id @default(cuid())
+  gameId   String
+  userId   String
+  joinedAt DateTime @default(now())
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, userId])
+  @@index([userId])
+}
+
+model GameRosterPlayer {
+  id                  String   @id @default(cuid())
+  gameId              String
+  teamPlayerId        String
+  snapshotName        String
+  snapshotJerseyNumber Int
+  isPlaying           Boolean  @default(true)
+  isOnFloor           Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  game       Game        @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  teamPlayer TeamPlayer  @relation(fields: [teamPlayerId], references: [id], onDelete: Restrict)
+  primaryEvents GameEvent[] @relation("PrimaryRosterPlayer")
+  secondaryEvents GameEvent[] @relation("SecondaryRosterPlayer")
+
+  @@unique([gameId, teamPlayerId])
+  @@index([gameId, isOnFloor])
+}
+
+model GameEvent {
+  id                    String    @id @default(cuid())
+  gameId                String
+  period                Int
+  clockSecondsRemaining Int
+  side                  GameSide
+  eventType             EventType
+  primaryRosterPlayerId String?
+  secondaryRosterPlayerId String?
+  trackedByUserId       String
+  deletedAt             DateTime?
+  deletedByUserId       String?
+  createdAt             DateTime  @default(now())
+
+  game                Game             @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  primaryRosterPlayer GameRosterPlayer? @relation("PrimaryRosterPlayer", fields: [primaryRosterPlayerId], references: [id], onDelete: SetNull)
+  secondaryRosterPlayer GameRosterPlayer? @relation("SecondaryRosterPlayer", fields: [secondaryRosterPlayerId], references: [id], onDelete: SetNull)
+  trackedBy           User             @relation("EventTrackedBy", fields: [trackedByUserId], references: [id], onDelete: Restrict)
+  deletedBy           User?            @relation("EventDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
+  audits              GameEventAudit[]
+
+  @@index([gameId, createdAt])
+  @@index([gameId, deletedAt])
+  @@index([trackedByUserId])
+}
+
+model GameEventAudit {
+  id          String      @id @default(cuid())
+  gameId      String
+  eventId     String
+  action      AuditAction
+  actorUserId String
+  payloadJson Json
+  createdAt   DateTime    @default(now())
+
+  game  Game      @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  event GameEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  actor User      @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([gameId, createdAt])
+  @@index([eventId])
+  @@index([actorUserId])
+}
